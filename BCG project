@@ -1,0 +1,486 @@
+library(readr)
+data <- read_tsv('report_2.tsv')   
+id_col <- "PG.ProteinGroups"
+sample_cols <- colnames(data)[4:7] 
+
+
+# For each protein, count in how many samples it is present
+present_matrix <- as.data.frame(sapply(sample_cols, function(col) {
+  vals <- data[[col]]
+  (!is.na(vals)) & (vals > 0)
+}))
+
+# Number of samples each protein is present in
+data$present_count <- rowSums(present_matrix)
+
+# For each sample, find proteins present only in that sample
+unique_by_sample <- lapply(sample_cols, function(col) {
+  # Protein is present in this sample and absent in all others
+  present_only_here <- present_matrix[[col]] & (data$present_count == 1)
+  data[[id_col]][present_only_here]
+})
+names(unique_by_sample) <- sample_cols
+
+# Print how many unique proteins per sample
+print(sapply(unique_by_sample, length))
+
+# Save unique proteins for each sample
+for (samp in names(unique_by_sample)) {
+  write.table(unique_by_sample[[samp]],
+              file = paste0("unique_proteins C_", samp, ".txt"),
+              quote = FALSE, row.names = FALSE, col.names = FALSE)
+}
+
+#define the groups for venn-----------------------------------------
+group_names <- c("BCG","CONT","ST","H2O2")
+names(group_names) <- sample_cols
+
+# Define present_by_sample: a list of proteins present in each sample
+present_by_sample <- lapply(sample_cols, function(col) {
+  vals <- data[[col]]
+  data[[id_col]][vals > 0]
+})
+names(present_by_sample) <- sample_cols
+
+
+install.packages("VennDiagram")
+library(VennDiagram)
+
+venn.diagram(
+  x = present_by_sample,
+  category.names = names(present_by_sample),
+  filename = "venn_diagram.png",
+  output = TRUE,
+  imagetype = "png",
+  height = 2000,
+  width = 2000,
+  resolution = 300,
+  fill = c("#6464FF", "#969696", "#64FF64", "#FF6464"),
+  col = c("#6464FF", "#969696", "#64FF64", "#FF6464")
+)
+
+#---------------------  extracting the related genes for the identified proteins
+#  
+genes_by_sample <- lapply(names(present_by_sample), function(samp) {
+  present_prots <- present_by_sample[[samp]]
+  # Subset the data for these proteins
+  genes <- data$PG.Genes[data$PG.ProteinGroups %in% present_prots]
+  # Optionally, keep only unique gene names
+  unique(genes)
+})
+names(genes_by_sample) <- names(present_by_sample)
+
+
+#saving the gene list
+for (samp in names(genes_by_sample)) {
+  write.table(genes_by_sample[[samp]],
+              file = paste0("genes C_", samp, ".txt"),
+              quote = FALSE, row.names = FALSE, col.names = FALSE)
+}
+
+n_genes_by_sample <- sapply(genes_by_sample, length)
+print(n_genes_by_sample)
+
+##---------------------  extracting the related genes for the unique proteins---------------------------
+unique_genes_by_sample <- lapply(names(unique_by_sample), function(samp) {
+  unique_prots <- unique_by_sample[[samp]]
+  # Subset the data for these proteins
+  genes <- data$PG.Genes[data$PG.ProteinGroups %in% unique_prots]
+  # Optionally, keep only unique gene names
+  unique(genes)
+})
+names(unique_genes_by_sample) <- names(unique_by_sample)
+
+#saving the gene list
+for (samp in names(unique_genes_by_sample)) {
+  write.table(unique_genes_by_sample[[samp]],
+              file = paste0("unique_genes C_", samp, ".txt"),
+              quote = FALSE, row.names = FALSE, col.names = FALSE)
+}
+
+n_unique_genes_by_sample <- sapply(unique_genes_by_sample, length)
+print(n_unique_genes_by_sample)
+
+# Count the number of unique genes for each sample/group
+n_unique_genes_by_sample <- sapply(unique_genes_by_sample, function(x) length(unique(x)))
+print(n_unique_genes_by_sample)
+
+#-----save the result of counting to a file
+# Convert to data frame for better formatting
+gene_counts_df <- data.frame(
+  Group = names(n_unique_genes_by_sample),
+  UniqueGeneCount = as.integer(n_unique_genes_by_sample)
+)
+
+# Save to a text file
+write.table(gene_counts_df, file = "unique_gene_counts.txt", sep = "\t", row.names = FALSE, quote = FALSE)
+
+# creating a bar plot
+png("unique_gene_counts.png", width = 800, height = 600)  # Open PNG device
+
+barplot(
+  n_unique_genes_by_sample,
+  main = "Number of Unique peptide per Group",
+  xlab = "Group",
+  ylab = "Unique Gene Count",
+  col = "skyblue"
+)
+
+dev.off() 
+
+#barplot for the specific detected peptides by each group using ggplot
+
+uniqe_peptide_counts_df <- data.frame(
+  Group = names(n_unique_genes_by_sample),
+  PeptideCount = as.integer(n_unique_genes_by_sample)
+)
+
+# Save as PNG
+png("uniqe_peptides.png", width = 800, height = 600)
+
+ggplot(uniqe_peptide_counts_df, aes(x = Group, y = PeptideCount, fill = Group)) +
+  geom_bar(stat = "identity") +
+  theme_minimal() +
+  labs(title = "unique_peptide_counts",
+       x = "Group",
+       y = "Number of Peptides") +
+  scale_fill_brewer(palette = "Set2")
+
+dev.off()
+
+# bar plot to show the number of peptides present in each group
+n_peptides_by_group <- sapply(present_by_sample, length)
+print(n_peptides_by_group)
+png("peptide_counts_by_group.png", width = 800, height = 600)
+
+barplot(
+  n_peptides_by_group,
+  main = "Number of Peptides Detected per Group",
+  xlab = "Group",
+  ylab = "Number of Peptides",
+  col = "steelblue"
+)
+
+#barplot for the detected peptides by each group using ggplot
+library(ggplot2)
+peptide_counts_df <- data.frame(
+  Group = names(n_peptides_by_group),
+  PeptideCount = as.integer(n_peptides_by_group)
+)
+png("peptide_counts_by_group_ggplot.png", width = 800, height = 600)
+
+ggplot(peptide_counts_df, aes(x = Group, y = PeptideCount, fill = Group)) +
+  geom_bar(stat = "identity") +
+  theme_minimal() +
+  labs(title = "Number of Peptides Detected per Group",
+       x = "Group",
+       y = "Number of Peptides") +
+  scale_fill_brewer(palette = "Set2")
+
+dev.off()
+-----------------------------------------------
+# extracting overlap genes
+library(GeneOverlap)
+groups <- names(genes_by_sample)
+
+# Generate all pairwise combinations
+group_pairs <- combn(groups, 2, simplify = FALSE)
+
+# Calculate overlaps for each pair
+overlap_genes <- lapply(group_pairs, function(pair) {
+  intersect(genes_by_sample [[pair[1]]], genes_by_sample[[pair[2]]])
+})
+names(overlap_genes) <- sapply(group_pairs, paste, collapse = "_vs_")
+
+# Save overlaps to files
+for (pair_name in names(overlap_genes)) {
+  write.table(overlap_genes[[pair_name]],
+              file = paste0("overlap_genes_", pair_name, ".txt"),
+              quote = FALSE, row.names = FALSE, col.names = FALSE)
+}
+
+# Get the number of genes in each overlap group and save it
+num_genes_in_overlap <- sapply(overlap_genes, length)
+print(num_genes_in_overlap)
+write.table(num_genes_in_overlap, file = "overlap_gene_counts.txt", col.names = FALSE)
+
+#genes common to all groups
+# Find genes present in all groups
+common_genes <- Reduce(intersect, present_by_sample)
+
+# Save common genes
+write.table(common_genes,
+            file = "common_genes_all_groups.txt",
+            quote = FALSE, row.names = FALSE, col.names = FALSE)
+length(common_genes)
+
+#visulization
+library(VennDiagram)
+
+venn.diagram(
+  x = present_by_sample,
+  category.names = names(present_by_sample),
+  filename = "overlap_venn2.png",
+  output = TRUE,
+  imagetype = "png",
+  fill = c("#999999", "#E69F00", "#56B4E9", "#009E73")[1:length(present_by_sample)]
+)
+#Heatmap for Multiple Groups (GeneOverlap)
+library(GeneOverlap)
+
+# Create a matrix of overlaps
+library(GeneOverlap)
+
+# Suppose gom.obj is your GeneOverlapMatrix object
+gom.obj <- newGOM(present_by_sample, genome.size = length(unique(unlist(present_by_sample))))
+png("overlap_heatmap.png", width = 800, height = 800)
+drawHeatmap(gom.obj, adj.p=TRUE, cutoff=1, ncolused=5, grid.col="Blues", note.col="black")
+dev.off()
+
+# ####........................finding overlapps between each 3 groups..................
+groups3 <- names(genes_by_sample)  # e.g., c("BCG", "CONT", "ST", "H2O2")
+# Generate all 3-group combinations
+three_group_combos <- combn(groups3, 3, simplify = FALSE)
+
+# Calculate overlaps
+overlap_3groups <- lapply(three_group_combos, function(combo) {
+  Reduce(intersect, genes_by_sample[combo])
+})
+names(overlap_3groups) <- sapply(three_group_combos, paste, collapse = "_AND_")
+
+
+# Find overlaps between 3 group and their counts
+overlap_3groups <- lapply(three_group_combos, function(combo) {
+  overlap_genes <- Reduce(intersect, genes_by_sample[combo])
+  list(
+    groups = paste(combo, collapse = "_AND_"),
+    n_genes = length(overlap_genes),
+    genes = overlap_genes
+  )
+})
+
+#---saving the overlapps to the separated files-----------------------------
+for (item in overlap_3groups) {
+  # Create a filename using the group names
+  filename <- paste0("overlap_genes_", item$groups, ".txt")
+  # Write the genes to a text file
+  write.table(item$genes, file = filename, quote = FALSE, row.names = FALSE, col.names = FALSE)
+}
+
+#---------------- Save overlaps to files--------------------------------------
+for (combo_name in names(overlap_3groups)) {
+  write.table(overlap_3groups[[combo_name]],
+              file = paste0("overlap_genes_3groups_", combo_name, ".txt"),
+              quote = FALSE, row.names = FALSE, col.names = FALSE)
+}
+
+#-------------------- Create a summary data frame------------------
+overlap_counts_df <- data.frame(
+  Groups = sapply(overlap_3groups, function(x) x$groups),
+  NumGenes = sapply(overlap_3groups, function(x) x$n_genes)
+)
+print(overlap_counts_df)
+#--------------------------------------------------------------------------
+
+# finding the pathways specific to each unique gene set
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(readxl)
+library(clusterProfiler)
+library(enrichplot)
+
+genes_df1 <- read_excel("Uniques.xlsx", sheet = "BCG")
+set1_genes <- na.omit(genes_df1[[1]])
+set1_entrez <- bitr(set1_genes, fromType="SYMBOL", toType="ENTREZID", OrgDb="org.Hs.eg.db")$ENTREZID
+
+kegg_res1 <- enrichKEGG(gene         = set1_entrez,
+                        organism     = 'hsa',
+                        pvalueCutoff = 1, qvalueCutoff = 1)
+#-----------------------------------------------------------------
+genes_df2 <- read_excel("Uniques.xlsx", sheet = "ST")
+set2_genes <- na.omit(genes_df2[[1]])
+set2_entrez <- bitr(set2_genes, fromType="SYMBOL", toType="ENTREZID", OrgDb="org.Hs.eg.db")$ENTREZID
+
+kegg_res2 <- enrichKEGG(gene         = set2_entrez,
+                        organism     = 'hsa',
+                        pvalueCutoff = 1, qvalueCutoff = 1)
+#----------------------------------------------------------------------------
+genes_df3 <- read_excel("Uniques.xlsx", sheet = "H2O2")
+set3_genes <- na.omit(genes_df3[[1]])
+set3_entrez <- bitr(set3_genes, fromType="SYMBOL", toType="ENTREZID", OrgDb="org.Hs.eg.db")$ENTREZID
+
+kegg_res3 <- enrichKEGG(gene         = set3_entrez,
+                        organism     = 'hsa',
+                        pvalueCutoff = 1, qvalueCutoff = 1)
+#-----------------------------------------------------------------------
+genes_df4 <- read_excel("Uniques.xlsx", sheet = "Cont")
+set4_genes <- na.omit(genes_df4[[1]])
+set4_entrez <- bitr(set4_genes, fromType="SYMBOL", toType="ENTREZID", OrgDb="org.Hs.eg.db")$ENTREZID
+
+kegg_res4 <- enrichKEGG(gene         = set4_entrez,
+                        organism     = 'hsa',
+                        pvalueCutoff = 1, qvalueCutoff = 1)
+#---------------------------------------------------
+library(dplyr)
+df1 <- as.data.frame(kegg_res1)
+df1$Set <- "BCG"
+
+df2 <- as.data.frame(kegg_res2)
+df2$Set <- "S.aureus"
+
+df3 <- as.data.frame(kegg_res3)
+df3$Set <- "H2O2"
+
+df4 <- as.data.frame(kegg_res4)
+df4$Set <- "Control"
+
+#--------------combining the Dfs containing the kegg results)----------------
+all_kegg <- rbind(df1, df2, df3, df4)
+#-----------------To show only the top N pathways per set, filter your data-------
+library(dplyr)
+
+top_kegg <- all_kegg134 %>%
+  group_by(Set) %>%
+  slice_min(n=30, order_by = p.adjust) %>%
+  ungroup()
+
+#---------------------------------------------------------------------
+
+library(ggplot2)
+D<- ggplot(top_kegg, aes(x = Set, y = Description, size = Count, color = p.adjust)) +
+  geom_point() +
+  scale_size(range = c(1, 4)) +
+  theme_bw() +
+  theme(axis.text.y = element_text(size = 3))
+
+ggsave("all-kegg.png", plot = D, width = 6, height = 6, dpi = 300)
+
+
+
+#---------------------bar plot for teh pathways  -----------------------------------------
+barplot(kegg_res1, showCategory=10)
+p <-barplot(kegg_res1, showCategory=10,label_format=20) +
+  theme(axis.text.y = element_text(size = 10))
+
+ggsave("kegg-BCG.png", plot = p, width = 5, height = 8, dpi = 300)
+#--------------------------------------------------------------------
+barplot(kegg_res2, showCategory=40)
+p <-barplot(kegg_res2, showCategory=40,label_format=20) +
+  theme(axis.text.y = element_text(size = 5))
+ggsave("kegg-S.aureus.png", plot = p, width = 5, height = 8, dpi = 300)
+#--------------------------------------------------------------------
+barplot(kegg_res3, showCategory=40)
+p <-barplot(kegg_res3, showCategory=10,label_format=20) +
+  theme(axis.text.y = element_text(size = 5))
+ggsave("kegg-H2O2.png", plot = p, width = 5, height = 8, dpi = 300)
+#--------------------------------------------------------------------
+barplot(kegg_res4, showCategory=40)
+p <-barplot(kegg_res4, showCategory=40,label_format=20) +
+  theme(axis.text.y = element_text(size = 5))
+
+ggsave("kegg-Control.png", plot = p, width = 5, height = 8, dpi = 300)
+#--------------------------------------------------------------------
+#--------------------------------------------------------------------
+-----------------------# network plot-------------------------------------------------
+BiocManager::install("clusterProfiler")
+BiocManager::install("enrichplot")
+install.packages("ggnewscale")
+library(clusterProfiler)
+library(enrichplot)
+library(ggnewscale)
+
+kegg_res1_readable <- setReadable(kegg_res1, OrgDb = org.Hs.eg.db, keyType = "ENTREZID")
+
+cnetplot(kegg_res1_readable, showCategory = 10, max.overlaps = 50, categorySize = "pvalue", 
+         node_label = "all", circular = FALSE)
+options(ggrepel.max.overlaps = Inf)
+
+#changing the font size and lable catagory sizes:
+p <- cnetplot(
+  kegg_res1_readable,
+  showCategory = 30,
+  cex_label_category = 0.8,   # Decrease category label size
+  cex_label_gene = 0.4,       # Decrease gene label size
+  font.size = 6              # Set overall font size (optional)
+)
+
+#changing teh color of catagory labeles
+p<- cnetplot(
+  kegg_res1_readable,
+  showCategory = 10,
+  node_label = "all",
+  color_category = "firebrick",  
+  color_gene = "steelblue",     
+  cex_label_category = 0.6,
+  cex_label_gene = 0.6,
+  font.size = 4
+)
+
+#saving:
+p <- cnetplot(kegg_res1_readable, showCategory = 10, max.overlaps = Inf)
+
+# Save as PNG
+ggsave("BCG_cnetplot.png", plot = p, width = 8, height = 6, dpi = 300)
+
+# Save as PDF
+ggsave("BCG_cnetplot3.pdf", plot = p, width = 8, height = 6)
+
+#-------------------------------------------------
+kegg_res2_readable <- setReadable(kegg_res2, OrgDb = org.Hs.eg.db, keyType = "ENTREZID")
+
+cnetplot(kegg_res2_readable, showCategory = 30, max.overlaps = 50, categorySize = "pvalue", 
+         node_label = "all", circular = FALSE)
+options(ggrepel.max.overlaps = Inf)
+
+p2 <- cnetplot(
+  kegg_res2_readable,
+  showCategory = 10,
+  node_label = "all",
+  color_category = "firebrick",  
+  color_gene = "steelblue",     
+  cex_label_category = 0.6,
+  cex_label_gene = 0.6,
+  font.size = 4
+)
+
+ggsave("S.aureus_cnetplot10.pdf", plot = p2, width = 8, height = 6)
+
+
+
+#------------------------------------------------------------------
+kegg_res3_readable <- setReadable(kegg_res3, OrgDb = org.Hs.eg.db, keyType = "ENTREZID")
+
+cnetplot(kegg_res3_readable, showCategory = 30, max.overlaps = 50, categorySize = "pvalue", 
+         node_label = "all", circular = FALSE)
+options(ggrepel.max.overlaps = Inf)
+p3 <- cnetplot(
+  kegg_res3_readable,
+  showCategory = 10,
+  node_label = "all",
+  color_category = "firebrick",  
+  color_gene = "steelblue",     
+  cex_label_category = 0.6,
+  cex_label_gene = 0.6,
+  font.size = 4
+)
+
+ggsave("H2O2_cnetplot.pdf", plot = p3, width = 8, height = 6)
+#------------------------------------------------------------------
+kegg_res4_readable <- setReadable(kegg_res4, OrgDb = org.Hs.eg.db, keyType = "ENTREZID")
+
+cnetplot(kegg_res4_readable, showCategory = 30, max.overlaps = 50, categorySize = "pvalue", 
+         node_label = "all", circular = FALSE)
+options(ggrepel.max.overlaps = Inf)
+p3 <- cnetplot(
+  kegg_res4_readable,
+  showCategory = 30,
+  node_label = "all",
+  color_category = "firebrick",  
+  color_gene = "steelblue",     
+  cex_label_category = 0.6,
+  cex_label_gene = 0.6,
+  font.size = 4
+)
+
+ggsave("Control_cnetplot.pdf", plot = p3, width = 8, height = 6)
+#---------------------------------------------------------------------
